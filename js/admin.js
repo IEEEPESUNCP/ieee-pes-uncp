@@ -97,34 +97,104 @@
     $('#certificates-table').innerHTML = data.length ? data.map(c => `<tr><td>${esc(c.full_name)}</td><td>${esc(c.event_name)}</td><td>${esc(c.verification_code)}</td><td>${esc(c.status)}</td><td><button class="chip" data-cert-revoke="${c.id}" ${c.status === 'revoked' ? 'disabled' : ''}>Revocar</button></td></tr>`).join('') : '<tr><td colspan="5">Aún no hay certificados emitidos.</td></tr>';
   }
   $('#certificate-form')?.addEventListener('submit', async (event) => {
-    event.preventDefault(); const form = event.currentTarget; const button = form.querySelector('button[type="submit"]'); button.disabled = true;
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    let createdCertificateId = null;
+    let certificatePath = null;
+    let issuanceCompleted = false;
     try {
-      const fd = new FormData(form); const email = String(fd.get('email')).trim().toLowerCase();
-      const { data: profile, error: profileError } = await P.client.from('profiles').select('id,full_name,email').eq('email', email).single();
+      if (!window.PDFLib?.PDFDocument) throw new Error('No se cargó el componente para insertar el QR en el PDF. Recarga la página e inténtalo de nuevo.');
+
+      const fd = new FormData(form);
+      const email = String(fd.get('email')).trim().toLowerCase();
+      const { data: profile, error: profileError } = await P.client
+        .from('profiles').select('id,full_name,email').eq('email', email).single();
       if (profileError || !profile) throw new Error('No encontramos una cuenta con ese correo. La persona debe crear su cuenta primero.');
+
       const pdf = fd.get('pdf');
       if (!pdf || !pdf.size || pdf.type !== 'application/pdf') throw new Error('Adjunta un archivo PDF válido.');
       if (pdf.size > 12 * 1024 * 1024) throw new Error('El certificado no debe superar 12 MB.');
-      const certId = crypto.randomUUID(); const path = `${profile.id}/${certId}.pdf`;
-      const upload = await P.client.storage.from('certificados').upload(path, pdf, { contentType: 'application/pdf', upsert: false });
-      if (upload.error) throw upload.error;
+
+      const certId = crypto.randomUUID();
+      certificatePath = `${profile.id}/${certId}.pdf`;
+
+      // Primero se registra el certificado para obtener su código único de verificación.
       const { data, error } = await P.client.from('certificates').insert({
-        id: certId, owner_id: profile.id, full_name: fd.get('full_name'), title: fd.get('title'), event_name: fd.get('event_name'),
-        issued_at: fd.get('issued_at'), storage_path: path, status: 'valid'
+        id: certId, owner_id: profile.id, full_name: fd.get('full_name'), title: fd.get('title'),
+        event_name: fd.get('event_name'), issued_at: fd.get('issued_at'),
+        storage_path: certificatePath, status: 'valid'
       }).select().single();
-      if (error) { await P.client.storage.from('certificados').remove([path]); throw error; }
-      lastCertificate = data; const verificationCode = data.verification_code; form.reset();
-      const verifyUrl = new URL('verificar.html', location.href); verifyUrl.searchParams.set('code', verificationCode);
+      if (error) throw error;
+      createdCertificateId = data.id;
+
+      // El QR apunta a la página pública de verificación de este certificado.
+      const verifyUrl = new URL('verificar.html', location.href);
+      verifyUrl.searchParams.set('code', data.verification_code);
+      $('#certificate-qr').innerHTML = '';
+      new QRCode($('#certificate-qr'), {
+        text: verifyUrl.href, width: 220, height: 220,
+        correctLevel: QRCode.CorrectLevel.M
+      });
+
+      const qrCanvas = $('#certificate-qr canvas');
+      if (!qrCanvas) throw new Error('No se pudo generar la imagen QR. Vuelve a intentarlo.');
+
+      // Inserta el QR en la primera página, dentro de un recuadro blanco en la esquina inferior derecha.
+      let pdfDocument;
+      try {
+        pdfDocument = await window.PDFLib.PDFDocument.load(await pdf.arrayBuffer());
+      } catch (pdfError) {
+        throw new Error('No se pudo modificar este PDF. Comprueba que no esté dañado ni protegido con contraseña.');
+      }
+      const pages = pdfDocument.getPages();
+      if (!pages.length) throw new Error('El PDF no contiene páginas.');
+      const page = pages[0];
+      const qrPngBytes = await (await fetch(qrCanvas.toDataURL('image/png'))).arrayBuffer();
+      const qrImage = await pdfDocument.embedPng(qrPngBytes);
+      const { width: pageWidth } = page.getSize();
+      const boxSize = 104;
+      const margin = 24;
+      const boxX = Math.max(12, pageWidth - boxSize - margin);
+      const boxY = 24;
+
+      page.drawRectangle({
+        x: boxX, y: boxY, width: boxSize, height: boxSize,
+        color: window.PDFLib.rgb(1, 1, 1),
+        borderColor: window.PDFLib.rgb(0.78, 0.82, 0.86),
+        borderWidth: 0.8
+      });
+      page.drawImage(qrImage, {
+        x: boxX + 6, y: boxY + 6, width: 92, height: 92
+      });
+
+      const finalPdfBytes = await pdfDocument.save();
+      const finalPdf = new Blob([finalPdfBytes], { type: 'application/pdf' });
+      const upload = await P.client.storage.from('certificados').upload(
+        certificatePath, finalPdf, { contentType: 'application/pdf', upsert: false }
+      );
+      if (upload.error) throw upload.error;
+
+      issuanceCompleted = true;
+      lastCertificate = data;
+      form.reset();
       $('#certificate-result').hidden = false;
-      $('#certificate-result-code').textContent = verificationCode;
+      $('#certificate-result-code').textContent = data.verification_code;
       $('#certificate-result-link').href = verifyUrl.href;
       $('#certificate-result-link').textContent = verifyUrl.href;
-      $('#certificate-qr').innerHTML = '';
-      new QRCode($('#certificate-qr'), { text: verifyUrl.href, width: 170, height: 170, correctLevel: QRCode.CorrectLevel.M });
-      P.setMessage('#admin-message', 'Certificado emitido. El PDF quedó en almacenamiento privado y el QR abre la validación pública.', 'success');
+      P.setMessage('#admin-message', 'Certificado emitido. El PDF guardado ya contiene el QR en la esquina inferior derecha.', 'success');
       await loadCertificates();
-    } catch (error) { P.setMessage('#admin-message', error.message, 'error'); }
-    finally { button.disabled = false; }
+    } catch (error) {
+      // Si falló el proceso antes de guardar el PDF final, se elimina el registro incompleto.
+      if (createdCertificateId && !issuanceCompleted) {
+        try { if (certificatePath) await P.client.storage.from('certificados').remove([certificatePath]); } catch (_) {}
+        try { await P.client.from('certificates').delete().eq('id', createdCertificateId); } catch (_) {}
+      }
+      P.setMessage('#admin-message', error.message || 'No se pudo emitir el certificado.', 'error');
+    } finally {
+      button.disabled = false;
+    }
   });
   $('#certificates-table')?.addEventListener('click', async (event) => {
     const btn = event.target.closest('[data-cert-revoke]'); if (!btn || !confirm('¿Revocar este certificado? La verificación pública mostrará que ya no es válido.')) return;
