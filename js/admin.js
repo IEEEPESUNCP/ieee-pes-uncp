@@ -1,0 +1,141 @@
+(function () {
+  'use strict';
+  const P = window.PES;
+  const $ = (s) => document.querySelector(s);
+  const esc = P.esc;
+  let currentUser = null;
+  let lastCertificate = null;
+  const safeFile = (name) => String(name || 'archivo.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const safeUrl = (value) => { const raw = String(value || '').trim(); if (!raw) return null; const u = new URL(raw); if (!['http:', 'https:'].includes(u.protocol)) throw new Error('Los enlaces deben comenzar con https:// o http://.'); return u.href; };
+
+  async function init() {
+    if (!P.requireBackend()) return;
+    try {
+      const auth = await P.requireSession({ admin: true });
+      if (!auth) return;
+      currentUser = auth.session.user;
+      $('#admin-greeting').textContent = `Sesión de ${auth.profile.full_name || auth.profile.email}`;
+      await Promise.all([loadEvents(), loadWebinars(), loadCertificates()]);
+    } catch (error) { P.setMessage('#admin-message', error.message, 'error'); }
+  }
+
+  async function loadEvents() {
+    const { data, error } = await P.client.from('events').select('*').order('event_date', { ascending: false });
+    if (error) throw error;
+    $('#events-table').innerHTML = data.length ? data.map(e => `<tr><td>${esc(e.title)}</td><td>${esc(e.event_date || '—')}</td><td>${e.is_published ? 'Publicado' : 'Borrador'}</td><td><div class="portal-actions"><button class="chip" data-event-edit="${e.id}">Editar</button><button class="chip" data-event-delete="${e.id}">Eliminar</button></div></td></tr>`).join('') : '<tr><td colspan="4">Aún no hay eventos registrados.</td></tr>';
+  }
+  $('#event-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget; const button = form.querySelector('button[type="submit"]'); button.disabled = true;
+    try {
+      const fd = new FormData(form); let imageUrl = '';
+      const file = fd.get('flyer');
+      if (file && file.size) {
+        if (!['image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('El flyer debe ser JPG, PNG o WebP.');
+        if (file.size > 8 * 1024 * 1024) throw new Error('El flyer no debe superar 8 MB.');
+        const path = `events/${crypto.randomUUID()}-${safeFile(file.name)}`;
+        const up = await P.client.storage.from('media-public').upload(path, file, { upsert: false });
+        if (up.error) throw up.error;
+        imageUrl = P.client.storage.from('media-public').getPublicUrl(path).data.publicUrl;
+      }
+      const payload = { title: fd.get('title'), description: fd.get('description'), event_date: fd.get('event_date') || null, registration_url: safeUrl(fd.get('registration_url')), flyer_url: imageUrl || form.dataset.currentFlyer || null, is_published: fd.get('is_published') === 'on' };
+      const editingId = fd.get('event_id');
+      const query = editingId ? P.client.from('events').update(payload).eq('id', editingId) : P.client.from('events').insert(payload);
+      const { error } = await query; if (error) throw error;
+      form.reset(); delete form.dataset.currentFlyer; form.elements.event_id.value = ''; $('#event-cancel-edit').hidden = true;
+      P.setMessage('#admin-message', editingId ? 'Evento actualizado.' : 'Evento guardado correctamente.', 'success'); await loadEvents();
+    } catch (error) { P.setMessage('#admin-message', error.message, 'error'); }
+    finally { button.disabled = false; }
+  });
+  $('#events-table')?.addEventListener('click', async (event) => {
+    const edit = event.target.closest('[data-event-edit]');
+    if (edit) {
+      const { data, error } = await P.client.from('events').select('*').eq('id', edit.dataset.eventEdit).single();
+      if (error) return P.setMessage('#admin-message', error.message, 'error');
+      const f = $('#event-form'); f.elements.event_id.value = data.id; f.elements.title.value = data.title; f.elements.description.value = data.description || ''; f.elements.event_date.value = data.event_date || ''; f.elements.registration_url.value = data.registration_url || ''; f.elements.is_published.checked = data.is_published; f.dataset.currentFlyer = data.flyer_url || ''; $('#event-cancel-edit').hidden = false; f.scrollIntoView({ behavior: 'smooth', block: 'center' }); return;
+    }
+    const btn = event.target.closest('[data-event-delete]'); if (!btn || !confirm('¿Eliminar este evento?')) return;
+    const { error } = await P.client.from('events').delete().eq('id', btn.dataset.eventDelete);
+    if (error) P.setMessage('#admin-message', error.message, 'error'); else { P.setMessage('#admin-message', 'Evento eliminado.', 'success'); await loadEvents(); }
+  });
+  $('#event-cancel-edit')?.addEventListener('click', () => { $('#event-form').reset(); $('#event-form').elements.event_id.value = ''; delete $('#event-form').dataset.currentFlyer; $('#event-cancel-edit').hidden = true; });
+
+  async function loadWebinars() {
+    const { data, error } = await P.client.from('webinars').select('*').order('created_at', { ascending: false });
+    if (error) throw error;
+    $('#webinars-table').innerHTML = data.length ? data.map(w => `<tr><td>${esc(w.title)}</td><td>${esc(w.youtube_id)}</td><td>${w.is_published ? 'Publicado' : 'Borrador'}</td><td><div class="portal-actions"><button class="chip" data-webinar-edit="${w.id}">Editar</button><button class="chip" data-webinar-delete="${w.id}">Eliminar</button></div></td></tr>`).join('') : '<tr><td colspan="4">Aún no hay webinars.</td></tr>';
+  }
+  $('#webinar-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault(); const form = event.currentTarget; const button = form.querySelector('button[type="submit"]'); button.disabled = true;
+    try {
+      const fd = new FormData(form); const yt = String(fd.get('youtube_id')).trim();
+      if (!/^[\w-]{6,15}$/.test(yt)) throw new Error('Introduce el ID del video de YouTube, no la URL completa.');
+      const payload = { title: fd.get('title'), youtube_id: yt, description: fd.get('description'), is_published: fd.get('is_published') === 'on' };
+      const editingId = fd.get('webinar_id');
+      const query = editingId ? P.client.from('webinars').update(payload).eq('id', editingId) : P.client.from('webinars').insert(payload);
+      const { error } = await query;
+      if (error) throw error; form.reset(); form.elements.webinar_id.value = ''; $('#webinar-cancel-edit').hidden = true; P.setMessage('#admin-message', editingId ? 'Webinar actualizado.' : 'Webinar guardado.', 'success'); await loadWebinars();
+    } catch (error) { P.setMessage('#admin-message', error.message, 'error'); }
+    finally { button.disabled = false; }
+  });
+  $('#webinars-table')?.addEventListener('click', async (event) => {
+    const edit = event.target.closest('[data-webinar-edit]');
+    if (edit) {
+      const { data, error } = await P.client.from('webinars').select('*').eq('id', edit.dataset.webinarEdit).single();
+      if (error) return P.setMessage('#admin-message', error.message, 'error');
+      const f = $('#webinar-form'); f.elements.webinar_id.value = data.id; f.elements.title.value = data.title; f.elements.youtube_id.value = data.youtube_id; f.elements.description.value = data.description || ''; f.elements.is_published.checked = data.is_published; $('#webinar-cancel-edit').hidden = false; f.scrollIntoView({ behavior: 'smooth', block: 'center' }); return;
+    }
+    const btn = event.target.closest('[data-webinar-delete]'); if (!btn || !confirm('¿Eliminar este webinar?')) return;
+    const { error } = await P.client.from('webinars').delete().eq('id', btn.dataset.webinarDelete);
+    if (error) P.setMessage('#admin-message', error.message, 'error'); else { P.setMessage('#admin-message', 'Webinar eliminado.', 'success'); await loadWebinars(); }
+  });
+  $('#webinar-cancel-edit')?.addEventListener('click', () => { $('#webinar-form').reset(); $('#webinar-form').elements.webinar_id.value = ''; $('#webinar-cancel-edit').hidden = true; });
+
+  async function loadCertificates() {
+    const { data, error } = await P.client.from('certificates').select('id,full_name,title,event_name,issued_at,verification_code,status,owner_id').order('issued_at', { ascending: false }).limit(50);
+    if (error) throw error;
+    $('#certificates-table').innerHTML = data.length ? data.map(c => `<tr><td>${esc(c.full_name)}</td><td>${esc(c.event_name)}</td><td>${esc(c.verification_code)}</td><td>${esc(c.status)}</td><td><button class="chip" data-cert-revoke="${c.id}" ${c.status === 'revoked' ? 'disabled' : ''}>Revocar</button></td></tr>`).join('') : '<tr><td colspan="5">Aún no hay certificados emitidos.</td></tr>';
+  }
+  $('#certificate-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault(); const form = event.currentTarget; const button = form.querySelector('button[type="submit"]'); button.disabled = true;
+    try {
+      const fd = new FormData(form); const email = String(fd.get('email')).trim().toLowerCase();
+      const { data: profile, error: profileError } = await P.client.from('profiles').select('id,full_name,email').eq('email', email).single();
+      if (profileError || !profile) throw new Error('No encontramos una cuenta con ese correo. La persona debe crear su cuenta primero.');
+      const pdf = fd.get('pdf');
+      if (!pdf || !pdf.size || pdf.type !== 'application/pdf') throw new Error('Adjunta un archivo PDF válido.');
+      if (pdf.size > 12 * 1024 * 1024) throw new Error('El certificado no debe superar 12 MB.');
+      const certId = crypto.randomUUID(); const path = `${profile.id}/${certId}.pdf`;
+      const upload = await P.client.storage.from('certificados').upload(path, pdf, { contentType: 'application/pdf', upsert: false });
+      if (upload.error) throw upload.error;
+      const { data, error } = await P.client.from('certificates').insert({
+        id: certId, owner_id: profile.id, full_name: fd.get('full_name'), title: fd.get('title'), event_name: fd.get('event_name'),
+        issued_at: fd.get('issued_at'), storage_path: path, status: 'valid'
+      }).select().single();
+      if (error) { await P.client.storage.from('certificados').remove([path]); throw error; }
+      lastCertificate = data; const verificationCode = data.verification_code; form.reset();
+      const verifyUrl = new URL('verificar.html', location.href); verifyUrl.searchParams.set('code', verificationCode);
+      $('#certificate-result').hidden = false;
+      $('#certificate-result-code').textContent = verificationCode;
+      $('#certificate-result-link').href = verifyUrl.href;
+      $('#certificate-result-link').textContent = verifyUrl.href;
+      $('#certificate-qr').innerHTML = '';
+      new QRCode($('#certificate-qr'), { text: verifyUrl.href, width: 170, height: 170, correctLevel: QRCode.CorrectLevel.M });
+      P.setMessage('#admin-message', 'Certificado emitido. El PDF quedó en almacenamiento privado y el QR abre la validación pública.', 'success');
+      await loadCertificates();
+    } catch (error) { P.setMessage('#admin-message', error.message, 'error'); }
+    finally { button.disabled = false; }
+  });
+  $('#certificates-table')?.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-cert-revoke]'); if (!btn || !confirm('¿Revocar este certificado? La verificación pública mostrará que ya no es válido.')) return;
+    const { error } = await P.client.from('certificates').update({ status: 'revoked' }).eq('id', btn.dataset.certRevoke);
+    if (error) P.setMessage('#admin-message', error.message, 'error'); else { P.setMessage('#admin-message', 'Certificado revocado.', 'success'); await loadCertificates(); }
+  });
+  $('#logout')?.addEventListener('click', async () => { await P.client.auth.signOut(); location.href = 'acceso.html'; });
+  $('#download-qr')?.addEventListener('click', () => {
+    const canvas = $('#certificate-qr canvas'); const image = $('#certificate-qr img');
+    const url = canvas ? canvas.toDataURL('image/png') : image?.src; if (!url) return;
+    const a = document.createElement('a'); a.href = url; a.download = `${lastCertificate?.verification_code || 'certificado'}-QR.png`; a.click();
+  });
+  init();
+})();

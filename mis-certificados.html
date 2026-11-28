@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mis certificados · IEEE PES UNCP</title><meta name="theme-color" content="#0E6B4A"><link rel="icon" href="assets/favicon.ico"><link rel="stylesheet" href="css/style.css"></head>
+<body><header class="site-header"><div class="header-in"><a class="brand" href="index.html"><img src="assets/logo-horizontal-largo.png" alt="IEEE PES UNCP" width="327" height="44"></a><nav class="nav"><a href="index.html">Inicio</a><a href="verificar.html">Verificar</a><button id="logout" class="chip" type="button">Cerrar sesión</button></nav></div></header>
+<main class="portal-wrap"><div class="portal-intro"><p class="eyebrow">Área de participante</p><h1>Mis certificados</h1><p id="member-greeting">Cargando tu cuenta…</p></div><div id="backend-notice" class="notice" hidden></div><div id="member-certificates" class="grid grid-certificates"><p class="msg">Cargando certificados…</p></div></main>
+<footer class="site-footer"><div class="foot-in"><p>© <span id="year"></span> IEEE PES UNCP</p></div></footer>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="js/supabase-config.js"></script><script src="js/portal-common.js"></script><script src="js/member.js"></script><script>document.querySelector('#year').textContent=new Date().getFullYear()</script>
+</body></html>
