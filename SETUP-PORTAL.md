@@ -88,3 +88,17 @@ Para publicar en GitHub Pages:
 - Los enlaces sociales actuales permanecen en el HTML. TikTok y el correo institucional se podrán añadir cuando el capítulo confirme las direcciones oficiales.
 - El QR se genera en el navegador del administrador después de emitir el certificado. Guarda o descarga la imagen QR y añádela a la composición del PDF del certificado antes de distribuirlo, o usa el código de validación impreso.
 - El sistema requiere revisión final con el proyecto Supabase real antes de emitir certificados oficiales. En particular, verifica políticas y ajustes de autenticación en el entorno desplegado.
+
+
+## 6. Activar el administrador de contenido de la web
+
+Para habilitar la edición desde el panel de Junta Directiva, Galería, Noticias, Cursos, Proyectos, Aliados, Logros y Recursos:
+
+1. Abre el archivo `supabase/site-content.sql` de este repositorio.
+2. En Supabase, entra a **SQL Editor → New query**.
+3. Copia todo el contenido de ese archivo, pégalo y pulsa **Run**.
+4. Espera a que Supabase indique que la consulta terminó correctamente.
+5. Abre el panel `admin.html` y recarga con **Ctrl + Shift + R**.
+6. Usa la nueva sección **Administrar el resto de la página**. Selecciona una categoría, completa los campos, sube imágenes si corresponde y marca **Publicar en la página web**.
+
+La tabla nueva usa RLS: el público solo puede leer los registros publicados y únicamente administradores pueden crear, editar o eliminar contenido. Las imágenes se guardan en el bucket público `media-public`. Los eventos y webinars conservan sus formularios actuales; los videos de webinars se siguen administrando desde el módulo de webinars.
