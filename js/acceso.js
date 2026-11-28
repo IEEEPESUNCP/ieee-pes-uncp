@@ -24,14 +24,33 @@
     const form = new FormData(signupForm);
     const { data, error } = await P.client.auth.signUp({
       email: form.get('email'), password: form.get('password'),
-      options: { data: { full_name: form.get('full_name'), public_name_consent: form.get('public_name_consent') === 'on' } }
+      options: {
+        data: { full_name: form.get('full_name'), public_name_consent: form.get('public_name_consent') === 'on' },
+        emailRedirectTo: location.origin + location.pathname.replace(/[^/]*$/, 'acceso.html')
+      }
     });
     button.disabled = false;
     if (error) return P.setMessage('#auth-message', error.message, 'error');
     P.setMessage('#auth-message', data.session
-      ? 'Cuenta creada. Ya puedes iniciar sesión.'
-      : 'Cuenta creada. Revisa tu correo para confirmar la dirección antes de iniciar sesión.', 'success');
+      ? '¡Cuenta creada! Ya puedes iniciar sesión.'
+      : '¡Casi listo! Te enviamos un correo. Abre tu bandeja de entrada, busca el mensaje de IEEE PES UNCP y pulsa el botón «Confirmar correo electrónico». No basta con recibirlo: debes abrirlo y confirmar. Después vuelve aquí e inicia sesión. Revisa también Spam o Promociones.', 'success');
     signupForm.reset();
+  });
+
+  document.querySelector('#resend-confirmation')?.addEventListener('click', async () => {
+    const email = document.querySelector('#signup-email')?.value.trim().toLowerCase();
+    if (!email) return P.setMessage('#auth-message', 'Escribe primero tu correo en el formulario «Crear cuenta».', 'warning');
+    const button = document.querySelector('#resend-confirmation');
+    button.disabled = true;
+    const { error } = await P.client.auth.resend({
+      type: 'signup',
+      email,
+      options: { emailRedirectTo: location.origin + location.pathname.replace(/[^/]*$/, 'acceso.html') }
+    });
+    button.disabled = false;
+    P.setMessage('#auth-message', error
+      ? 'No se pudo reenviar el correo. Verifica que hayas escrito el mismo correo con el que te registraste y que el registro esté pendiente de confirmación.'
+      : 'Solicitud enviada. Revisa tu bandeja de entrada y también Spam o Promociones. Abre el mensaje más reciente y pulsa «Confirmar correo electrónico».', error ? 'error' : 'success');
   });
   P.client.auth.onAuthStateChange((event) => {
     if (event === 'PASSWORD_RECOVERY') document.querySelector('#new-password-form').hidden = false;
