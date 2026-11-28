@@ -91,6 +91,25 @@
   });
   $('#webinar-cancel-edit')?.addEventListener('click', () => { $('#webinar-form').reset(); $('#webinar-form').elements.webinar_id.value = ''; $('#webinar-cancel-edit').hidden = true; });
 
+  async function sendCertificateEmail(certificateId) {
+    const { data, error } = await P.client.functions.invoke('send-certificate', {
+      body: { certificateId }
+    });
+    if (error) {
+      let detail = error.message || 'No se pudo enviar el correo.';
+      try {
+        const response = error.context;
+        if (response && typeof response.json === 'function') {
+          const payload = await response.json();
+          if (payload.error) detail = payload.error;
+        }
+      } catch (_) {}
+      throw new Error(detail);
+    }
+    if (data?.error) throw new Error(data.error);
+    return data;
+  }
+
   async function loadCertificates() {
     const { data, error } = await P.client.from('certificates').select('id,full_name,title,event_name,issued_at,verification_code,status,owner_id').order('issued_at', { ascending: false }).limit(50);
     if (error) throw error;
@@ -178,12 +197,22 @@
 
       issuanceCompleted = true;
       lastCertificate = data;
+      let emailStatus = '';
+      try {
+        const sent = await sendCertificateEmail(data.id);
+        emailStatus = ` Además, se envió el PDF al correo ${sent.sentTo}.`;
+      } catch (mailError) {
+        emailStatus = ` El certificado quedó guardado, pero no se pudo enviar el correo: ${mailError.message}. Configura la función de envío y luego usa «Reenviar correo».`;
+      }
       form.reset();
       $('#certificate-result').hidden = false;
       $('#certificate-result-code').textContent = data.verification_code;
       $('#certificate-result-link').href = verifyUrl.href;
       $('#certificate-result-link').textContent = verifyUrl.href;
-      P.setMessage('#admin-message', 'Certificado emitido. El PDF guardado ya contiene el QR en la esquina inferior derecha.', 'success');
+      P.setMessage('#admin-message', 'Certificado emitido. El PDF guardado ya contiene el QR en la esquina inferior derecha.' + emailStatus, emailStatus.includes('no se pudo enviar') ? 'warning' : 'success');
+      $('#certificate-email-retry').hidden = false;
+      $('#certificate-email-retry').dataset.certificateId = data.id;
+      $('#certificate-email-retry').textContent = 'Reenviar certificado por correo';
       await loadCertificates();
     } catch (error) {
       // Si falló el proceso antes de guardar el PDF final, se elimina el registro incompleto.
@@ -196,6 +225,21 @@
       button.disabled = false;
     }
   });
+  $('#certificate-email-retry')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const id = button.dataset.certificateId;
+    if (!id) return;
+    button.disabled = true;
+    try {
+      const sent = await sendCertificateEmail(id);
+      P.setMessage('#admin-message', `Correo enviado correctamente a ${sent.sentTo} (evento: ${sent.eventName}).`, 'success');
+    } catch (error) {
+      P.setMessage('#admin-message', `No se pudo enviar el correo: ${error.message}`, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   $('#certificates-table')?.addEventListener('click', async (event) => {
     const btn = event.target.closest('[data-cert-revoke]'); if (!btn || !confirm('¿Revocar este certificado? La verificación pública mostrará que ya no es válido.')) return;
     const { error } = await P.client.from('certificates').update({ status: 'revoked' }).eq('id', btn.dataset.certRevoke);
