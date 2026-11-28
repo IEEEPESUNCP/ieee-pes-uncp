@@ -44,10 +44,6 @@
       { key: 'pie', label: 'Descripción o pie de foto', type: 'text', required: true },
       { key: 'imagen', label: 'Fotografía', type: 'image', required: true }
     ]},
-    videos: { label: 'Videos', fields: [
-      { key: 'titulo', label: 'Título del video', type: 'text', required: true },
-      { key: 'id', label: 'ID de YouTube (no la URL completa)', type: 'youtube', required: true }
-    ]},
     partners: { label: 'Aliados', fields: [
       { key: 'nombre', label: 'Nombre del aliado', type: 'text', required: true },
       { key: 'logo', label: 'Logo', type: 'image' },
