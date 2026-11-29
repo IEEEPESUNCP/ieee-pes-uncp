@@ -5,6 +5,10 @@
   const esc = P.esc;
   let currentUser = null;
   let lastCertificate = null;
+  let certificatePage = 1;
+  let certificateLoadVersion = 0;
+  let certificateSearchTimer = null;
+  const CERTIFICATES_PAGE_SIZE = 10;
   const safeFile = (name) => String(name || 'archivo.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
   const safeUrl = (value) => { const raw = String(value || '').trim(); if (!raw) return null; const u = new URL(raw); if (!['http:', 'https:'].includes(u.protocol)) throw new Error('Los enlaces deben comenzar con https:// o http://.'); return u.href; };
   const CERTIFICATE_TYPES = { participation: 'Participación', speaker: 'Ponente / Conferencista', organizer: 'Organizador', board_member: 'Miembro de junta directiva', volunteer: 'Voluntario', special_recognition: 'Reconocimiento especial' };
@@ -112,29 +116,73 @@
   }
 
   async function loadCertificates() {
-    const { data, error } = await P.client.from('certificates')
-      .select('id,full_name,title,event_name,certificate_type,issued_at,verification_code,status,owner_id')
-      .order('issued_at', { ascending: false }).limit(200);
+    const requestVersion = ++certificateLoadVersion;
+    const typeFilter = $('#certificate-type-filter')?.value || 'all';
+    const rawSearch = String($('#certificate-search')?.value || '').trim();
+    // Mantener la expresión OR segura y simple para los filtros de PostgREST.
+    const searchTerm = rawSearch.replace(/[^\\p{L}\\p{N}\\s-]/gu, ' ').replace(/\\s+/g, ' ').trim();
+
+    let query = P.client.from('certificates')
+      .select('id,full_name,title,event_name,certificate_type,issued_at,verification_code,status,owner_id', { count: 'exact' })
+      .order('issued_at', { ascending: false });
+
+    if (typeFilter !== 'all') query = query.eq('certificate_type', typeFilter);
+    if (searchTerm) {
+      const pattern = `%${searchTerm}%`;
+      query = query.or([
+        `full_name.ilike.${pattern}`,
+        `event_name.ilike.${pattern}`,
+        `title.ilike.${pattern}`,
+        `verification_code.ilike.${pattern}`
+      ].join(','));
+    }
+
+    const from = (certificatePage - 1) * CERTIFICATES_PAGE_SIZE;
+    const to = from + CERTIFICATES_PAGE_SIZE - 1;
+    const { data, error, count } = await query.range(from, to);
+    if (requestVersion !== certificateLoadVersion) return;
     if (error) throw error;
 
-    const typeFilter = $('#certificate-type-filter')?.value || 'all';
-    const eventFilter = String($('#certificate-event-filter')?.value || '').trim().toLocaleLowerCase('es');
-    const filtered = (data || []).filter(c => {
-      const matchesType = typeFilter === 'all' || (c.certificate_type || 'participation') === typeFilter;
-      const matchesEvent = !eventFilter || String(c.event_name || '').toLocaleLowerCase('es').includes(eventFilter);
-      return matchesType && matchesEvent;
-    });
+    const total = count || 0;
+    const totalPages = Math.max(1, Math.ceil(total / CERTIFICATES_PAGE_SIZE));
+    if (certificatePage > totalPages) {
+      certificatePage = totalPages;
+      return loadCertificates();
+    }
 
-    $('#certificates-table').innerHTML = filtered.length
-      ? filtered.map(c => {
+    $('#certificates-table').innerHTML = data?.length
+      ? data.map(c => {
           const typeLabel = CERTIFICATE_TYPES[c.certificate_type] || 'Participación';
           return `<tr><td>${esc(c.full_name)}</td><td>${esc(typeLabel)}</td><td>${esc(c.event_name)}</td><td>${esc(c.verification_code)}</td><td>${esc(c.status)}</td><td><button class="chip" data-cert-revoke="${c.id}" ${c.status === 'revoked' ? 'disabled' : ''}>Revocar</button></td></tr>`;
         }).join('')
-      : '<tr><td colspan="6">No hay certificados que coincidan con esos filtros.</td></tr>';
+      : '<tr><td colspan="6">No hay certificados que coincidan con la búsqueda.</td></tr>';
+
+    $('#certificate-page-info').textContent = total
+      ? `Página ${certificatePage} de ${totalPages} · ${total} certificado${total === 1 ? '' : 's'}`
+      : 'No hay certificados registrados';
+    $('#certificate-prev').disabled = certificatePage <= 1 || total === 0;
+    $('#certificate-next').disabled = certificatePage >= totalPages || total === 0;
   }
 
-  $('#certificate-type-filter')?.addEventListener('change', loadCertificates);
-  $('#certificate-event-filter')?.addEventListener('input', loadCertificates);
+  function resetCertificatePageAndLoad() {
+    certificatePage = 1;
+    loadCertificates().catch(error => P.setMessage('#admin-message', error.message, 'error'));
+  }
+
+  $('#certificate-type-filter')?.addEventListener('change', resetCertificatePageAndLoad);
+  $('#certificate-search')?.addEventListener('input', () => {
+    clearTimeout(certificateSearchTimer);
+    certificateSearchTimer = setTimeout(resetCertificatePageAndLoad, 250);
+  });
+  $('#certificate-prev')?.addEventListener('click', () => {
+    if (certificatePage <= 1) return;
+    certificatePage -= 1;
+    loadCertificates().catch(error => P.setMessage('#admin-message', error.message, 'error'));
+  });
+  $('#certificate-next')?.addEventListener('click', () => {
+    certificatePage += 1;
+    loadCertificates().catch(error => P.setMessage('#admin-message', error.message, 'error'));
+  });
   $('#certificate-form')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -233,6 +281,7 @@
       $('#certificate-email-retry').hidden = false;
       $('#certificate-email-retry').dataset.certificateId = data.id;
       $('#certificate-email-retry').textContent = 'Reenviar certificado por correo';
+      certificatePage = 1;
       await loadCertificates();
     } catch (error) {
       // Si falló el proceso antes de guardar el PDF final, se elimina el registro incompleto.
