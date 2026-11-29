@@ -67,14 +67,14 @@ returns trigger
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 begin
   update public.profiles
   set email_confirmed_at = new.email_confirmed_at
   where id = new.id;
   return new;
 end;
-$;
+$$;
 
 drop trigger if exists zzz_sync_pes_profile_email_confirmation on auth.users;
 drop trigger if exists zzz_sync_pes_profile_email_confirmation_insert on auth.users;
