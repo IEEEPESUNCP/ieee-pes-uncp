@@ -95,7 +95,8 @@ create table if not exists public.webinars (
 
 create table if not exists public.certificates (
   id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null references public.profiles(id) on delete restrict,
+  owner_id uuid references public.profiles(id) on delete restrict,
+  recipient_email text not null,
   full_name text not null,
   title text not null,
   event_name text not null,
@@ -108,8 +109,51 @@ create table if not exists public.certificates (
   created_at timestamptz not null default now()
 );
 
--- Compatibilidad con proyectos existentes: los certificados anteriores quedan como Participación.
+-- Compatibilidad con proyectos existentes.
 alter table public.certificates add column if not exists certificate_type text not null default 'participation';
+alter table public.certificates add column if not exists recipient_email text;
+
+-- Los certificados ya emitidos conservan el correo de su titular actual.
+update public.certificates c
+set recipient_email = p.email
+from public.profiles p
+where c.owner_id = p.id
+  and (c.recipient_email is null or btrim(c.recipient_email) = '');
+
+alter table public.certificates alter column owner_id drop not null;
+alter table public.certificates alter column recipient_email set not null;
+
+-- Vincular certificados pendientes solo cuando el correo de la cuenta esté confirmado.
+create or replace function public.attach_pending_pes_certificates()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $
+begin
+  if new.email is not null and new.email_confirmed_at is not null then
+    update public.certificates
+    set owner_id = new.id
+    where owner_id is null
+      and lower(btrim(recipient_email)) = lower(btrim(new.email));
+  end if;
+  return new;
+end;
+$;
+
+drop trigger if exists zz_attach_pending_pes_certificates_insert on auth.users;
+create trigger zz_attach_pending_pes_certificates_insert
+after insert on auth.users
+for each row execute procedure public.attach_pending_pes_certificates();
+
+drop trigger if exists zz_attach_pending_pes_certificates_confirm on auth.users;
+create trigger zz_attach_pending_pes_certificates_confirm
+after update of email_confirmed_at on auth.users
+for each row execute procedure public.attach_pending_pes_certificates();
+
+create index if not exists certificates_pending_email_idx
+  on public.certificates (lower(btrim(recipient_email)))
+  where owner_id is null;
 create index if not exists certificates_owner_id_idx on public.certificates(owner_id);
 create index if not exists certificates_code_idx on public.certificates(verification_code);
 
@@ -195,8 +239,15 @@ drop policy if exists "certificate owner or admin downloads private pdf" on stor
 create policy "certificate owner or admin downloads private pdf" on storage.objects
 for select to authenticated using (
   bucket_id = 'certificados'
-  and (storage.foldername(name))[1] = auth.uid()::text
-  or bucket_id = 'certificados' and public.is_pes_admin()
+  and (
+    public.is_pes_admin()
+    or exists (
+      select 1
+      from public.certificates c
+      where c.storage_path = storage.objects.name
+        and c.owner_id = auth.uid()
+    )
+  )
 );
 drop policy if exists "admin uploads private pdf" on storage.objects;
 create policy "admin uploads private pdf" on storage.objects
