@@ -99,6 +99,7 @@ create table if not exists public.certificates (
   full_name text not null,
   title text not null,
   event_name text not null,
+  certificate_type text not null default 'participation' check (certificate_type in ('participation','speaker','organizer','board_member','volunteer','special_recognition')),
   issued_at date not null default current_date,
   verification_code text not null unique default ('PES-' || upper(encode(extensions.gen_random_bytes(16), 'hex'))),
   storage_path text not null unique,
@@ -106,6 +107,9 @@ create table if not exists public.certificates (
   created_by uuid references public.profiles(id),
   created_at timestamptz not null default now()
 );
+
+-- Compatibilidad con proyectos existentes: los certificados anteriores quedan como Participación.
+alter table public.certificates add column if not exists certificate_type text not null default 'participation';
 create index if not exists certificates_owner_id_idx on public.certificates(owner_id);
 create index if not exists certificates_code_idx on public.certificates(verification_code);
 
@@ -141,11 +145,13 @@ create policy "admin manages certificates" on public.certificates
 for all to authenticated using (public.is_pes_admin()) with check (public.is_pes_admin());
 
 -- Función pública de verificación: devuelve solo datos autorizados, nunca la ruta del PDF.
-create or replace function public.verify_certificate(p_code text)
+drop function if exists public.verify_certificate(text);
+create function public.verify_certificate(p_code text)
 returns table (
   full_name text,
   title text,
   event_name text,
+  certificate_type text,
   issued_at date,
   status text,
   verification_code text
@@ -155,7 +161,7 @@ stable
 security definer
 set search_path = public
 as $$
-  select c.full_name, c.title, c.event_name, c.issued_at, c.status, c.verification_code
+  select c.full_name, c.title, c.event_name, c.certificate_type, c.issued_at, c.status, c.verification_code
   from public.certificates c
   where c.verification_code = upper(trim(p_code))
   limit 1;
