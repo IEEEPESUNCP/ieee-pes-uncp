@@ -120,10 +120,10 @@
     const typeFilter = $('#certificate-type-filter')?.value || 'all';
     const rawSearch = String($('#certificate-search')?.value || '').trim();
     // Mantener la expresión OR segura y simple para los filtros de PostgREST.
-    const searchTerm = rawSearch.replace(/[^\\p{L}\\p{N}\\s-]/gu, ' ').replace(/\\s+/g, ' ').trim();
+    const searchTerm = rawSearch.replace(/[^\p{L}\p{N}\s@._+-]/gu, ' ').replace(/\s+/g, ' ').trim();
 
     let query = P.client.from('certificates')
-      .select('id,full_name,title,event_name,certificate_type,issued_at,verification_code,status,owner_id', { count: 'exact' })
+      .select('id,full_name,recipient_email,title,event_name,certificate_type,issued_at,verification_code,status,owner_id', { count: 'exact' })
       .order('issued_at', { ascending: false });
 
     if (typeFilter !== 'all') query = query.eq('certificate_type', typeFilter);
@@ -131,6 +131,7 @@
       const pattern = `%${searchTerm}%`;
       query = query.or([
         `full_name.ilike.${pattern}`,
+        `recipient_email.ilike.${pattern}`,
         `event_name.ilike.${pattern}`,
         `title.ilike.${pattern}`,
         `verification_code.ilike.${pattern}`
@@ -153,7 +154,9 @@
     $('#certificates-table').innerHTML = data?.length
       ? data.map(c => {
           const typeLabel = CERTIFICATE_TYPES[c.certificate_type] || 'Participación';
-          return `<tr><td>${esc(c.full_name)}</td><td>${esc(typeLabel)}</td><td>${esc(c.event_name)}</td><td>${esc(c.verification_code)}</td><td>${esc(c.status)}</td><td><button class="chip" data-cert-revoke="${c.id}" ${c.status === 'revoked' ? 'disabled' : ''}>Revocar</button></td></tr>`;
+          const accountLabel = c.owner_id ? 'Cuenta vinculada' : 'Pendiente de registro';
+          const statusLabel = c.status === 'valid' ? 'Válido' : 'Revocado';
+          return `<tr><td>${esc(c.full_name)}</td><td>${esc(c.recipient_email)}</td><td>${esc(typeLabel)}</td><td>${esc(c.event_name)}</td><td>${esc(c.verification_code)}</td><td>${esc(statusLabel)}<br><small>${esc(accountLabel)}</small></td><td><button class="chip" data-cert-revoke="${c.id}" ${c.status === 'revoked' ? 'disabled' : ''}>Revocar</button></td></tr>`;
         }).join('')
       : '<tr><td colspan="6">No hay certificados que coincidan con la búsqueda.</td></tr>';
 
@@ -197,19 +200,21 @@
       const fd = new FormData(form);
       const email = String(fd.get('email')).trim().toLowerCase();
       const { data: profile, error: profileError } = await P.client
-        .from('profiles').select('id,full_name,email').eq('email', email).single();
-      if (profileError || !profile) throw new Error('No encontramos una cuenta con ese correo. La persona debe crear su cuenta primero.');
+        .from('profiles').select('id,full_name,email').eq('email', email).maybeSingle();
+      if (profileError) throw new Error(`No se pudo comprobar el correo del destinatario: ${profileError.message}`);
 
       const pdf = fd.get('pdf');
       if (!pdf || !pdf.size || pdf.type !== 'application/pdf') throw new Error('Adjunta un archivo PDF válido.');
       if (pdf.size > 12 * 1024 * 1024) throw new Error('El certificado no debe superar 12 MB.');
 
       const certId = crypto.randomUUID();
-      certificatePath = `${profile.id}/${certId}.pdf`;
+      // Los PDF aún no asignados se guardan bajo una ruta neutral; Storage autoriza la descarga según owner_id.
+      certificatePath = `${profile?.id || 'pending'}/${certId}.pdf`;
 
       // Primero se registra el certificado para obtener su código único de verificación.
       const { data, error } = await P.client.from('certificates').insert({
-        id: certId, owner_id: profile.id, full_name: fd.get('full_name'), title: fd.get('title'),
+        id: certId, owner_id: profile?.id || null, recipient_email: email,
+        full_name: fd.get('full_name'), title: fd.get('title'),
         event_name: fd.get('event_name'), certificate_type: fd.get('certificate_type') || 'participation', issued_at: fd.get('issued_at'),
         storage_path: certificatePath, status: 'valid'
       }).select().single();
@@ -277,7 +282,10 @@
       $('#certificate-result-code').textContent = data.verification_code;
       $('#certificate-result-link').href = verifyUrl.href;
       $('#certificate-result-link').textContent = verifyUrl.href;
-      P.setMessage('#admin-message', 'Certificado emitido. El PDF guardado ya contiene el QR en la esquina inferior derecha.' + emailStatus, emailStatus.includes('no se pudo enviar') ? 'warning' : 'success');
+      const assignmentStatus = profile
+        ? ' El certificado quedó vinculado a la cuenta existente.'
+        : ' El certificado quedó pendiente de vinculación. Cuando la persona se registre y confirme este mismo correo, aparecerá en «Mis certificados».';
+      P.setMessage('#admin-message', 'Certificado emitido. El PDF guardado ya contiene el QR en la esquina inferior derecha.' + assignmentStatus + emailStatus, emailStatus.includes('no se pudo enviar') ? 'warning' : 'success');
       $('#certificate-email-retry').hidden = false;
       $('#certificate-email-retry').dataset.certificateId = data.id;
       $('#certificate-email-retry').textContent = 'Reenviar certificado por correo';
