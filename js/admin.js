@@ -200,8 +200,10 @@
       const fd = new FormData(form);
       const email = String(fd.get('email')).trim().toLowerCase();
       const { data: profile, error: profileError } = await P.client
-        .from('profiles').select('id,full_name,email').eq('email', email).maybeSingle();
+        .from('profiles').select('id,full_name,email,email_confirmed_at').eq('email', email).maybeSingle();
       if (profileError) throw new Error(`No se pudo comprobar el correo del destinatario: ${profileError.message}`);
+      // Una cuenta no verificada no debe apropiarse de certificados emitidos a ese correo.
+      const confirmedProfile = profile?.email_confirmed_at ? profile : null;
 
       const pdf = fd.get('pdf');
       if (!pdf || !pdf.size || pdf.type !== 'application/pdf') throw new Error('Adjunta un archivo PDF válido.');
@@ -209,11 +211,11 @@
 
       const certId = crypto.randomUUID();
       // Los PDF aún no asignados se guardan bajo una ruta neutral; Storage autoriza la descarga según owner_id.
-      certificatePath = `${profile?.id || 'pending'}/${certId}.pdf`;
+      certificatePath = `${confirmedProfile?.id || 'pending'}/${certId}.pdf`;
 
       // Primero se registra el certificado para obtener su código único de verificación.
       const { data, error } = await P.client.from('certificates').insert({
-        id: certId, owner_id: profile?.id || null, recipient_email: email,
+        id: certId, owner_id: confirmedProfile?.id || null, recipient_email: email,
         full_name: fd.get('full_name'), title: fd.get('title'),
         event_name: fd.get('event_name'), certificate_type: fd.get('certificate_type') || 'participation', issued_at: fd.get('issued_at'),
         storage_path: certificatePath, status: 'valid'
@@ -282,7 +284,7 @@
       $('#certificate-result-code').textContent = data.verification_code;
       $('#certificate-result-link').href = verifyUrl.href;
       $('#certificate-result-link').textContent = verifyUrl.href;
-      const assignmentStatus = profile
+      const assignmentStatus = confirmedProfile
         ? ' El certificado quedó vinculado a la cuenta existente.'
         : ' El certificado quedó pendiente de vinculación. Cuando la persona se registre y confirme este mismo correo, aparecerá en «Mis certificados».';
       P.setMessage('#admin-message', 'Certificado emitido. El PDF guardado ya contiene el QR en la esquina inferior derecha.' + assignmentStatus + emailStatus, emailStatus.includes('no se pudo enviar') ? 'warning' : 'success');
