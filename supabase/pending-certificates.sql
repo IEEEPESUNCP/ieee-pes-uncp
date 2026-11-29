@@ -77,8 +77,14 @@ end;
 $;
 
 drop trigger if exists zzz_sync_pes_profile_email_confirmation on auth.users;
+drop trigger if exists zzz_sync_pes_profile_email_confirmation_insert on auth.users;
+create trigger zzz_sync_pes_profile_email_confirmation_insert
+after insert on auth.users
+for each row execute procedure public.sync_pes_profile_email_confirmation();
+
+drop trigger if exists zzz_sync_pes_profile_email_confirmation on auth.users;
 create trigger zzz_sync_pes_profile_email_confirmation
-after insert or update of email_confirmed_at on auth.users
+after update of email_confirmed_at on auth.users
 for each row execute procedure public.sync_pes_profile_email_confirmation();
 create trigger zz_attach_pending_pes_certificates_confirm
 after update of email_confirmed_at on auth.users
