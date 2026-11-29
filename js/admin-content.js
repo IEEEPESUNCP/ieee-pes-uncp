@@ -174,7 +174,12 @@
 
   function resetForm() {
     editingId = null;
+    // El selector de sección forma parte del formulario; conservar su valor
+    // evita que form.reset() lo devuelva siempre a "Junta Directiva".
+    const sectionSelector = $('#content-section');
+    const selectedSection = sectionSelector?.value || 'team';
     $('#content-form').reset();
+    if (sectionSelector) sectionSelector.value = selectedSection;
     $('#content-form').elements.is_published.checked = true;
     $('#content-form').elements.sort_order.value = '0';
     $('#content-save').textContent = 'Guardar contenido';
