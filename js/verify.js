@@ -20,6 +20,8 @@
     document.querySelector('#verify-name').textContent = c.full_name;
     document.querySelector('#verify-title').textContent = c.title;
     document.querySelector('#verify-event').textContent = c.event_name;
+    const typeLabels = { participation: 'Participación', speaker: 'Ponente / Conferencista', organizer: 'Organizador', board_member: 'Miembro de junta directiva', volunteer: 'Voluntario', special_recognition: 'Reconocimiento especial' };
+    document.querySelector('#verify-type').textContent = typeLabels[c.certificate_type] || 'Participación';
     document.querySelector('#verify-date').textContent = c.issued_at;
     document.querySelector('#verify-code').textContent = code;
     result.hidden = false;
