@@ -13,6 +13,7 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now()
 );
 alter table public.profiles add column if not exists public_name_consent_at timestamptz;
+alter table public.profiles add column if not exists email_confirmed_at timestamptz;
 
 create or replace function public.is_pes_admin()
 returns boolean
@@ -141,12 +142,30 @@ begin
 end;
 $;
 
+create or replace function public.sync_pes_profile_email_confirmation()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $
+begin
+  update public.profiles
+  set email_confirmed_at = new.email_confirmed_at
+  where id = new.id;
+  return new;
+end;
+$;
+
 drop trigger if exists zz_attach_pending_pes_certificates_insert on auth.users;
 create trigger zz_attach_pending_pes_certificates_insert
 after insert on auth.users
 for each row execute procedure public.attach_pending_pes_certificates();
 
 drop trigger if exists zz_attach_pending_pes_certificates_confirm on auth.users;
+drop trigger if exists zzz_sync_pes_profile_email_confirmation on auth.users;
+create trigger zzz_sync_pes_profile_email_confirmation
+after insert or update of email_confirmed_at on auth.users
+for each row execute procedure public.sync_pes_profile_email_confirmation();
 create trigger zz_attach_pending_pes_certificates_confirm
 after update of email_confirmed_at on auth.users
 for each row execute procedure public.attach_pending_pes_certificates();
