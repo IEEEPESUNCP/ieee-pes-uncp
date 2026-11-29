@@ -4,6 +4,15 @@
 alter table public.certificates
   add column if not exists recipient_email text;
 
+alter table public.profiles
+  add column if not exists email_confirmed_at timestamptz;
+
+update public.profiles p
+set email_confirmed_at = u.email_confirmed_at
+from auth.users u
+where p.id = u.id
+  and p.email_confirmed_at is distinct from u.email_confirmed_at;
+
 -- Recuperar el correo de los certificados ya emitidos.
 update public.certificates c
 set recipient_email = p.email
@@ -52,6 +61,25 @@ after insert on auth.users
 for each row execute procedure public.attach_pending_pes_certificates();
 
 drop trigger if exists zz_attach_pending_pes_certificates_confirm on auth.users;
+
+create or replace function public.sync_pes_profile_email_confirmation()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $
+begin
+  update public.profiles
+  set email_confirmed_at = new.email_confirmed_at
+  where id = new.id;
+  return new;
+end;
+$;
+
+drop trigger if exists zzz_sync_pes_profile_email_confirmation on auth.users;
+create trigger zzz_sync_pes_profile_email_confirmation
+after insert or update of email_confirmed_at on auth.users
+for each row execute procedure public.sync_pes_profile_email_confirmation();
 create trigger zz_attach_pending_pes_certificates_confirm
 after update of email_confirmed_at on auth.users
 for each row execute procedure public.attach_pending_pes_certificates();
