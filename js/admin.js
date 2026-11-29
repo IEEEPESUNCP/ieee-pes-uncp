@@ -7,6 +7,7 @@
   let lastCertificate = null;
   const safeFile = (name) => String(name || 'archivo.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
   const safeUrl = (value) => { const raw = String(value || '').trim(); if (!raw) return null; const u = new URL(raw); if (!['http:', 'https:'].includes(u.protocol)) throw new Error('Los enlaces deben comenzar con https:// o http://.'); return u.href; };
+  const CERTIFICATE_TYPES = { participation: 'Participación', speaker: 'Ponente / Conferencista', organizer: 'Organizador', board_member: 'Miembro de junta directiva', volunteer: 'Voluntario', special_recognition: 'Reconocimiento especial' };
 
   async function init() {
     if (!P.requireBackend()) return;
@@ -111,10 +112,29 @@
   }
 
   async function loadCertificates() {
-    const { data, error } = await P.client.from('certificates').select('id,full_name,title,event_name,issued_at,verification_code,status,owner_id').order('issued_at', { ascending: false }).limit(50);
+    const { data, error } = await P.client.from('certificates')
+      .select('id,full_name,title,event_name,certificate_type,issued_at,verification_code,status,owner_id')
+      .order('issued_at', { ascending: false }).limit(200);
     if (error) throw error;
-    $('#certificates-table').innerHTML = data.length ? data.map(c => `<tr><td>${esc(c.full_name)}</td><td>${esc(c.event_name)}</td><td>${esc(c.verification_code)}</td><td>${esc(c.status)}</td><td><button class="chip" data-cert-revoke="${c.id}" ${c.status === 'revoked' ? 'disabled' : ''}>Revocar</button></td></tr>`).join('') : '<tr><td colspan="5">Aún no hay certificados emitidos.</td></tr>';
+
+    const typeFilter = $('#certificate-type-filter')?.value || 'all';
+    const eventFilter = String($('#certificate-event-filter')?.value || '').trim().toLocaleLowerCase('es');
+    const filtered = (data || []).filter(c => {
+      const matchesType = typeFilter === 'all' || (c.certificate_type || 'participation') === typeFilter;
+      const matchesEvent = !eventFilter || String(c.event_name || '').toLocaleLowerCase('es').includes(eventFilter);
+      return matchesType && matchesEvent;
+    });
+
+    $('#certificates-table').innerHTML = filtered.length
+      ? filtered.map(c => {
+          const typeLabel = CERTIFICATE_TYPES[c.certificate_type] || 'Participación';
+          return `<tr><td>${esc(c.full_name)}</td><td>${esc(typeLabel)}</td><td>${esc(c.event_name)}</td><td>${esc(c.verification_code)}</td><td>${esc(c.status)}</td><td><button class="chip" data-cert-revoke="${c.id}" ${c.status === 'revoked' ? 'disabled' : ''}>Revocar</button></td></tr>`;
+        }).join('')
+      : '<tr><td colspan="6">No hay certificados que coincidan con esos filtros.</td></tr>';
   }
+
+  $('#certificate-type-filter')?.addEventListener('change', loadCertificates);
+  $('#certificate-event-filter')?.addEventListener('input', loadCertificates);
   $('#certificate-form')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -142,7 +162,7 @@
       // Primero se registra el certificado para obtener su código único de verificación.
       const { data, error } = await P.client.from('certificates').insert({
         id: certId, owner_id: profile.id, full_name: fd.get('full_name'), title: fd.get('title'),
-        event_name: fd.get('event_name'), issued_at: fd.get('issued_at'),
+        event_name: fd.get('event_name'), certificate_type: fd.get('certificate_type') || 'participation', issued_at: fd.get('issued_at'),
         storage_path: certificatePath, status: 'valid'
       }).select().single();
       if (error) throw error;
