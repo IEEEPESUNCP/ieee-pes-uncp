@@ -61,14 +61,15 @@ Deno.serve(async (req) => {
 
     const { data: cert, error: certError } = await supabase
       .from("certificates")
-      .select("id,owner_id,full_name,title,event_name,issued_at,verification_code,storage_path,status")
+      .select("id,owner_id,recipient_email,full_name,title,event_name,issued_at,verification_code,storage_path,status")
       .eq("id", certificateId).single();
     if (certError || !cert) return json({ error: "No se encontró el certificado." }, 404);
     if (cert.status !== "valid") return json({ error: "Este certificado está revocado y no se puede enviar." }, 409);
 
-    const { data: recipient, error: recipientError } = await supabase
-      .from("profiles").select("email").eq("id", cert.owner_id).single();
-    if (recipientError || !recipient?.email) return json({ error: "No se encontró el correo del participante." }, 404);
+    const recipientEmail = String(cert.recipient_email || "").trim().toLowerCase();
+    if (!recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+      return json({ error: "El certificado no tiene un correo destinatario válido." }, 422);
+    }
 
     const { data: pdfFile, error: downloadError } = await supabase.storage
       .from("certificados").download(cert.storage_path);
@@ -107,7 +108,7 @@ Deno.serve(async (req) => {
 
     await transporter.sendMail({
       from: sender,
-      to: recipient.email,
+      to: recipientEmail,
       subject: `Tu certificado de ${eventName} | IEEE PES UNCP`,
       text: `Estimado/a ${fullName}:
 
@@ -148,7 +149,7 @@ Universidad Nacional del Centro del Perú`,
       }],
     });
 
-    return json({ success: true, sentTo: recipient.email, eventName });
+    return json({ success: true, sentTo: recipientEmail, eventName });
   } catch (error) {
     console.error("send-certificate failed:", error instanceof Error ? error.message : "unknown error");
     return json({ error: error instanceof Error ? error.message : "No se pudo enviar el correo." }, 500);
