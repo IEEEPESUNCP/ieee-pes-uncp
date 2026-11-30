@@ -210,12 +210,15 @@
       if (pdf.size > 12 * 1024 * 1024) throw new Error('El certificado no debe superar 12 MB.');
 
       const certId = crypto.randomUUID();
+      // Código breve y aleatorio para imprimir en el PDF. El QR y la verificación usan exactamente el mismo código.
+      const verificationCode = `PES-${Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+
       // Los PDF aún no asignados se guardan bajo una ruta neutral; Storage autoriza la descarga según owner_id.
       certificatePath = `${confirmedProfile?.id || 'pending'}/${certId}.pdf`;
 
-      // Primero se registra el certificado para obtener su código único de verificación.
+      // Se registra el código breve de verificación; la restricción UNIQUE de la base de datos evita duplicados.
       const { data, error } = await P.client.from('certificates').insert({
-        id: certId, owner_id: confirmedProfile?.id || null, recipient_email: email,
+        id: certId, verification_code: verificationCode, owner_id: confirmedProfile?.id || null, recipient_email: email,
         full_name: fd.get('full_name'), title: fd.get('title'),
         event_name: fd.get('event_name'), certificate_type: fd.get('certificate_type') || 'participation', issued_at: fd.get('issued_at'),
         storage_path: certificatePath, status: 'valid'
@@ -235,7 +238,7 @@
       const qrCanvas = $('#certificate-qr canvas');
       if (!qrCanvas) throw new Error('No se pudo generar la imagen QR. Vuelve a intentarlo.');
 
-      // Inserta el QR en la primera página, dentro de un recuadro blanco en la esquina inferior derecha.
+      // Inserta un QR compacto y su código legible en la primera página, con margen respecto a los bordes.
       let pdfDocument;
       try {
         pdfDocument = await window.PDFLib.PDFDocument.load(await pdf.arrayBuffer());
@@ -247,20 +250,41 @@
       const page = pages[0];
       const qrPngBytes = await (await fetch(qrCanvas.toDataURL('image/png'))).arrayBuffer();
       const qrImage = await pdfDocument.embedPng(qrPngBytes);
-      const { width: pageWidth } = page.getSize();
-      const boxSize = 104;
-      const margin = 24;
-      const boxX = Math.max(12, pageWidth - boxSize - margin);
-      const boxY = 24;
+      const { width: pageWidth, height: pageHeight } = page.getSize();
+
+      // El conjunto se desplaza hacia arriba y a la izquierda respecto a la posición anterior.
+      const qrSize = 72;
+      const panelWidth = 88;
+      const panelHeight = 96;
+      const rightMargin = Math.min(120, Math.max(72, pageWidth * 0.14));
+      const bottomMargin = Math.min(108, Math.max(82, pageHeight * 0.16));
+      const panelX = Math.max(12, pageWidth - panelWidth - rightMargin);
+      const panelY = Math.max(24, Math.min(pageHeight - panelHeight - 24, bottomMargin));
 
       page.drawRectangle({
-        x: boxX, y: boxY, width: boxSize, height: boxSize,
+        x: panelX, y: panelY, width: panelWidth, height: panelHeight,
         color: window.PDFLib.rgb(1, 1, 1),
-        borderColor: window.PDFLib.rgb(0.78, 0.82, 0.86),
-        borderWidth: 0.8
+        borderColor: window.PDFLib.rgb(0.86, 0.88, 0.90),
+        borderWidth: 0.5
       });
       page.drawImage(qrImage, {
-        x: boxX + 6, y: boxY + 6, width: 92, height: 92
+        x: panelX + (panelWidth - qrSize) / 2,
+        y: panelY + 19,
+        width: qrSize,
+        height: qrSize
+      });
+
+      const codeFont = await pdfDocument.embedFont(window.PDFLib.StandardFonts.HelveticaBold);
+      const codeLabel = `Código: ${data.verification_code}`;
+      const codeFontSize = 6.5;
+      const codeTextWidth = codeFont.widthOfTextAtSize(codeLabel, codeFontSize);
+      page.drawText(codeLabel, {
+        x: panelX + Math.max(2, (panelWidth - codeTextWidth) / 2),
+        y: panelY + 6,
+        size: codeFontSize,
+        font: codeFont,
+        color: window.PDFLib.rgb(0.20, 0.28, 0.34),
+        maxWidth: panelWidth - 4
       });
 
       const finalPdfBytes = await pdfDocument.save();
