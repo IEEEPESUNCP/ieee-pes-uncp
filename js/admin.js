@@ -270,14 +270,14 @@
 
       const codeFont = await pdfDocument.embedFont(window.PDFLib.StandardFonts.HelveticaBold);
       const codeText = data.verification_code;
-      const codeFontSize = 6.5;
+      const codeFontSize = 8;
       const codeTextWidth = codeFont.widthOfTextAtSize(codeText, codeFontSize);
       page.drawText(codeText, {
         x: panelX + (panelWidth - codeTextWidth) / 2,
         y: panelY + 84,
         size: codeFontSize,
         font: codeFont,
-        color: window.PDFLib.rgb(0.20, 0.28, 0.34)
+        color: window.PDFLib.rgb(0, 0, 0)
       });
 
       page.drawImage(qrImage, {
