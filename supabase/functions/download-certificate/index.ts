@@ -22,8 +22,9 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const code = String(body?.code || "").trim().toUpperCase();
 
-    // Los códigos del portal tienen 128 bits aleatorios y el prefijo PES-.
-    if (!/^PES-[A-F0-9]{32}$/.test(code)) {
+    // Se aceptan ambos formatos: códigos históricos de 32 caracteres y los nuevos códigos cortos de 12.
+    // El código siempre se consulta completo en la tabla; el QR y la verificación pública usan el mismo valor.
+    if (!/^PES-(?:[A-F0-9]{12}|[A-F0-9]{32})$/.test(code)) {
       return json({ error: "Código de verificación no válido." }, 400);
     }
 
