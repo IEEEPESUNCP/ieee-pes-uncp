@@ -238,7 +238,7 @@
       const qrCanvas = $('#certificate-qr canvas');
       if (!qrCanvas) throw new Error('No se pudo generar la imagen QR. Vuelve a intentarlo.');
 
-      // Inserta un QR compacto y su código legible en la primera página, con margen respecto a los bordes.
+      // Inserta el código del participante centrado encima del QR, en un panel compacto con margen.
       let pdfDocument;
       try {
         pdfDocument = await window.PDFLib.PDFDocument.load(await pdf.arrayBuffer());
@@ -252,7 +252,7 @@
       const qrImage = await pdfDocument.embedPng(qrPngBytes);
       const { width: pageWidth, height: pageHeight } = page.getSize();
 
-      // El conjunto se desplaza hacia arriba y a la izquierda respecto a la posición anterior.
+      // El bloque mantiene el desplazamiento hacia arriba y a la izquierda para separarse del borde.
       const qrSize = 72;
       const panelWidth = 88;
       const panelHeight = 96;
@@ -267,24 +267,24 @@
         borderColor: window.PDFLib.rgb(0.86, 0.88, 0.90),
         borderWidth: 0.5
       });
-      page.drawImage(qrImage, {
-        x: panelX + (panelWidth - qrSize) / 2,
-        y: panelY + 19,
-        width: qrSize,
-        height: qrSize
-      });
 
       const codeFont = await pdfDocument.embedFont(window.PDFLib.StandardFonts.HelveticaBold);
-      const codeLabel = `Código: ${data.verification_code}`;
+      const codeText = data.verification_code;
       const codeFontSize = 6.5;
-      const codeTextWidth = codeFont.widthOfTextAtSize(codeLabel, codeFontSize);
-      page.drawText(codeLabel, {
-        x: panelX + Math.max(2, (panelWidth - codeTextWidth) / 2),
-        y: panelY + 6,
+      const codeTextWidth = codeFont.widthOfTextAtSize(codeText, codeFontSize);
+      page.drawText(codeText, {
+        x: panelX + (panelWidth - codeTextWidth) / 2,
+        y: panelY + 84,
         size: codeFontSize,
         font: codeFont,
-        color: window.PDFLib.rgb(0.20, 0.28, 0.34),
-        maxWidth: panelWidth - 4
+        color: window.PDFLib.rgb(0.20, 0.28, 0.34)
+      });
+
+      page.drawImage(qrImage, {
+        x: panelX + (panelWidth - qrSize) / 2,
+        y: panelY + 7,
+        width: qrSize,
+        height: qrSize
       });
 
       const finalPdfBytes = await pdfDocument.save();
